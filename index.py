@@ -157,7 +157,7 @@ main_content = html.Div(
         dbc.Tooltip(
             "Optional. Of the orders selected above, those to demultiplex, whatever "
             "B-Fabric says. An order picked "
-            "under Deliver raw cannot be picked here, and vice versa.",
+            "under Override to raw cannot be picked here, and vice versa.",
             target="tip-demux-orders",
         ),
         dbc.Tooltip(

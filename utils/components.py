@@ -174,13 +174,14 @@ default_sidebar = [
     _switch_row("Skip Demultiplexing", "tip-skip-demux", "skip-demux", on=False),
     # Filled with the selected DMX orders; an order picked in one is left out of the other.
     html.Div(
-        _label("Deliver raw (BCL)", "tip-raw-orders"), style={"marginBottom": "4px"}
+        _label("Override to raw (BCL)", "tip-raw-orders"),
+        style={"marginBottom": "4px"},
     ),
     dcc.Dropdown(
         [], id="raw-orders-dropdown", multi=True, placeholder="As in B-Fabric"
     ),
     html.Div(
-        _label("Demultiplex", "tip-demux-orders"),
+        _label("Override to demultiplex", "tip-demux-orders"),
         style={"marginTop": "8px", "marginBottom": "4px"},
     ),
     dcc.Dropdown(
@@ -626,13 +627,13 @@ documentation_content = [
             " skip the demultiplexing step entirely.",
             html.Br(),
             html.Br(),
-            html.B("Deliver raw (BCL):"),
+            html.B("Override to raw (BCL):"),
             """ of the orders selected to DMX, those to deliver as the raw run folder instead of fastqs, whatever B-Fabric's
         requestBclFile and demultiplexingrequired say. A raw order still cannot share a lane with
         any other order on the run, selected or not, and on Element runs it must be the run's only order.""",
             html.Br(),
             html.Br(),
-            html.B("Demultiplex:"),
+            html.B("Override to demultiplex:"),
             " of the orders selected to DMX, those to demultiplex, whatever B-Fabric says. An order can be in only one of the two lists; orders in neither keep their B-Fabric setting.",
             html.Br(),
             html.Br(),
