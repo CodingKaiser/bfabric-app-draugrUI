@@ -1,3 +1,5 @@
+import pytest
+
 from utils.draugr_utils import build_draugr_args
 
 
@@ -78,10 +80,29 @@ def test_registration_pattern_matches_only_whole_order_ids():
 
 
 def test_registration_pattern_rejects_non_numeric_ids():
-    import pytest
-
     from utils.draugr_utils import registration_order_pattern
 
     for bad in (["1' ; rm -rf ~ '"], ["12a"], []):
         with pytest.raises(ValueError):
             registration_order_pattern(bad)
+
+
+def test_delivery_mode_overrides():
+    args = build_draugr_args(
+        order_list=[12345, 678, 9], raw_orders=[12345, 678], demux_orders=["9"]
+    )
+    assert args[args.index("--raw-orders") + 1] == "12345,678"
+    assert args[args.index("--demux-orders") + 1] == "9"
+    assert "--raw-orders" not in build_draugr_args(order_list=[1], raw_orders=[])
+
+
+def test_an_order_cannot_be_both_raw_and_demultiplexed():
+    with pytest.raises(ValueError, match="12345"):
+        build_draugr_args(
+            order_list=[12345], raw_orders=[12345], demux_orders=["12345"]
+        )
+
+
+def test_an_override_must_be_a_selected_order():
+    with pytest.raises(ValueError, match="222"):
+        build_draugr_args(order_list=[111], raw_orders=[222])

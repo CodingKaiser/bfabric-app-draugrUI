@@ -25,6 +25,7 @@ Callback responsibilities:
   - handle_bug_report           : submit a bug report (library)
   - load_run_data               : traverse the run's lanes/orders once per session
   - update_dmx_dropdown         : populate the DMX order dropdown
+  - update_delivery_mode_dropdowns : raw/demux override dropdowns, mutually exclusive
   - update_lane_display         : render lane cards from run data
   - update_registration_status  : per-order BF registration status, Registration dropdown
   - update_after_dropdown       : the server's queued/running jobs, for Run after
@@ -146,6 +147,19 @@ main_content = html.Div(
             target="tip-skip-postprocessing",
         ),
         dbc.Tooltip("Skip the demultiplexing step entirely.", target="tip-skip-demux"),
+        dbc.Tooltip(
+            "Optional. Of the orders selected above, those to deliver as raw (BCL) data, "
+            "whatever B-Fabric says. "
+            "A raw order cannot share a lane with any other order on the run, selected "
+            "or not, and on Element runs it must be the run's only order.",
+            target="tip-raw-orders",
+        ),
+        dbc.Tooltip(
+            "Optional. Of the orders selected above, those to demultiplex, whatever "
+            "B-Fabric says. An order picked "
+            "under Deliver raw cannot be picked here, and vice versa.",
+            target="tip-demux-orders",
+        ),
         dbc.Tooltip(
             "Optional. Jobs on this run's server that must succeed first: the new job runs "
             "draugr only if each of them succeeded.",
@@ -314,6 +328,41 @@ def update_dmx_dropdown(run_data):
         return []
     orders = run_data.get("containers", [])
     return [{"label": elt, "value": elt} for elt in orders]
+
+
+@app.callback(
+    [
+        Output("raw-orders-dropdown", "options"),
+        Output("demux-orders-dropdown", "options"),
+        Output("raw-orders-dropdown", "value"),
+        Output("demux-orders-dropdown", "value"),
+    ],
+    [
+        Input("draugr-dropdown", "value"),
+        Input("raw-orders-dropdown", "value"),
+        Input("demux-orders-dropdown", "value"),
+    ],
+)
+def update_delivery_mode_dropdowns(selected_orders, raw_orders, demux_orders):
+    """The selected DMX orders in both, each left out where the other already holds it.
+
+    Only the selected orders: draugr runs with --reprocess-orders, which leaves
+    an override of any other order without effect. An order dropped from the
+    selection is dropped from the overrides too.
+
+    draugr refuses an order in both --raw-orders and --demux-orders. Left out
+    rather than disabled: the dropdown's Select All picks disabled options too.
+    """
+    orders = selected_orders or []
+    selected = {str(o) for o in orders}
+    raw_orders = [o for o in raw_orders or [] if str(o) in selected] or None
+    demux_orders = [o for o in demux_orders or [] if str(o) in selected] or None
+
+    def options(taken):
+        taken = {str(o) for o in taken or []}
+        return [{"label": elt, "value": elt} for elt in orders if str(elt) not in taken]
+
+    return options(demux_orders), options(raw_orders), raw_orders, demux_orders
 
 
 # --- Lane card display ---
@@ -515,6 +564,8 @@ def _banner(message, severity):
         State("bclconvert-input", "value"),
         State("bases-mask-input", "value"),
         State("barcode-mismatches-input", "value"),
+        State("raw-orders-dropdown", "value"),
+        State("demux-orders-dropdown", "value"),
         State("token_data", "data"),
         State("run_data", "data"),
         State("registration-dropdown", "value"),
@@ -543,6 +594,8 @@ def execute_draugr_command(
     bclconvert_flags,
     bases_mask,
     barcode_mismatches,
+    raw_orders,
+    demux_orders,
     token_data,
     run_data,
     registration_orders,
@@ -577,18 +630,29 @@ def execute_draugr_command(
             return no_orders, no_update, no_update, no_update, no_update
 
         server_name = run_data["server"]
-        draugr_args = du.build_draugr_args(
-            order_list=orders,
-            skip_gstore=gstore,
-            skip_postprocessing=skip_postprocessing,
-            skip_demux=skip_demux,
-            disable_wizard=disable_wizard,
-            skip_raw_qc=skip_raw_qc,
-            bases2fastq_flags=bases2fastq_flags,
-            bclconvert_flags=bclconvert_flags,
-            bases_mask=bases_mask,
-            barcode_mismatches=barcode_mismatches,
-        )
+        try:
+            draugr_args = du.build_draugr_args(
+                order_list=orders,
+                skip_gstore=gstore,
+                skip_postprocessing=skip_postprocessing,
+                skip_demux=skip_demux,
+                disable_wizard=disable_wizard,
+                skip_raw_qc=skip_raw_qc,
+                bases2fastq_flags=bases2fastq_flags,
+                bclconvert_flags=bclconvert_flags,
+                bases_mask=bases_mask,
+                barcode_mismatches=barcode_mismatches,
+                raw_orders=raw_orders,
+                demux_orders=demux_orders,
+            )
+        except ValueError as e:
+            return (
+                _banner(f"Demultiplexing was not queued: {e}", "error"),
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+            )
 
         try:
             tsp_id = draugr_queue.submit(
@@ -1149,8 +1213,10 @@ def reset_form_state(_token_data):
     """Force switch/input props to defaults on every page load.
 
     Overrides browser form-state restoration, which can cause the visual state
-    of the switches to differ from Dash's internal state. The Registration dropdown
-    is not reset here: update_registration_status pre-selects its outstanding orders.
+    of the switches to differ from Dash's internal state. Clearing the DMX
+    selection clears the raw/demux overrides too (update_delivery_mode_dropdowns).
+    The Registration dropdown is not reset here: update_registration_status
+    pre-selects its outstanding orders.
     """
     return False, True, False, False, False, "", "", "", "", None
 

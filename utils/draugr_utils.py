@@ -57,6 +57,8 @@ def build_draugr_args(
     bclconvert_flags=None,
     bases_mask=None,
     barcode_mismatches=None,
+    raw_orders=None,
+    demux_orders=None,
 ):
     """
     Build draugr's arguments for reprocessing orders of a run.
@@ -75,10 +77,30 @@ def build_draugr_args(
         bclconvert_flags (str): Custom bclconvert flags.
         bases_mask (str): Illumina-only bases mask override (--bases-mask).
         barcode_mismatches (str): Illumina-only barcode mismatch override, "0"/"1"/"2".
+        raw_orders (list): Orders to deliver as raw (BCL) data, whatever B-Fabric says.
+        demux_orders (list): Orders to demultiplex, whatever B-Fabric says.
 
     Returns:
         list[str]: draugr's argv, one element per argument.
+
+    Raises:
+        ValueError: if an order is in both raw_orders and demux_orders, which
+        draugr refuses too, or in either but not in order_list: draugr reprocesses
+        only order_list, so an override of any other order would have no effect.
     """
+    raw = {str(o) for o in raw_orders or []}
+    demux = {str(o) for o in demux_orders or []}
+    both = raw & demux
+    if both:
+        raise ValueError(
+            f"Order(s) {', '.join(sorted(both))} cannot be both delivered raw and demultiplexed."
+        )
+    unselected = (raw | demux) - {str(o) for o in order_list}
+    if unselected:
+        raise ValueError(
+            f"Order(s) {', '.join(sorted(unselected))} are overridden but not selected for DMX."
+        )
+
     args = [arg for pair in FIXED_ARGS.items() for arg in pair]
 
     if skip_gstore:
@@ -105,6 +127,11 @@ def build_draugr_args(
         args.append("--bases-mask=" + _format_flag_value(bases_mask))
     if barcode_mismatches:
         args.append("--barcode-mismatches=" + _format_flag_value(barcode_mismatches))
+    # Override B-Fabric's requestBclFile / demultiplexingrequired, as of draugr v3.1.1.
+    if raw_orders:
+        args += ["--raw-orders", ",".join(str(elt) for elt in raw_orders)]
+    if demux_orders:
+        args += ["--demux-orders", ",".join(str(elt) for elt in demux_orders)]
 
     args += ["--reprocess-orders", ",".join(str(elt) for elt in order_list)]
     return args
