@@ -77,7 +77,7 @@ def _switch_row(text, tip_id, switch_id, on=False):
 
 
 def _instrument_section(title, note, colour, children):
-    """Box a group of instrument-specific inputs so it reads as its own unit."""
+    """Box a group of related inputs, such as the instrument-specific ones, so it reads as its own unit."""
     return html.Div(
         [
             html.P(
@@ -151,6 +151,30 @@ element_specific_section = _instrument_section(
     ],
 )
 
+# Boxed as one unit because the two depend on each other: both are filled with
+# the selected DMX orders, and an order picked in one is left out of the other.
+delivery_overrides_section = _instrument_section(
+    "Delivery mode overrides",
+    "Only the orders selected above. An order can be in one of the two, not both.",
+    "#6c757d",
+    [
+        html.Div(
+            _label("Override to raw (BCL)", "tip-raw-orders"),
+            style={"marginBottom": "4px"},
+        ),
+        dcc.Dropdown(
+            [], id="raw-orders-dropdown", multi=True, placeholder="As in B-Fabric"
+        ),
+        html.Div(
+            _label("Override to demultiplex", "tip-demux-orders"),
+            style={"marginTop": "8px", "marginBottom": "4px"},
+        ),
+        dcc.Dropdown(
+            [], id="demux-orders-dropdown", multi=True, placeholder="As in B-Fabric"
+        ),
+    ],
+)
+
 # The Submit button is wrapped in its own div because a tooltip cannot attach to
 # a disabled button — the wrapper is the tooltip's target instead.
 default_sidebar = [
@@ -172,6 +196,8 @@ default_sidebar = [
         on=False,
     ),
     _switch_row("Skip Demultiplexing", "tip-skip-demux", "skip-demux", on=False),
+    delivery_overrides_section,
+    html.Br(),
     html.Div(_label("Run after", "tip-after"), style={"marginBottom": "4px"}),
     # Filled with the jobs queued or running on the run's server.
     dcc.Dropdown([], id="after-dropdown", multi=True, placeholder="No other job"),
@@ -609,6 +635,16 @@ documentation_content = [
             html.Br(),
             html.B("Skip Demultiplexing:"),
             " skip the demultiplexing step entirely.",
+            html.Br(),
+            html.Br(),
+            html.B("Override to raw (BCL):"),
+            """ of the orders selected to DMX, those to deliver as the raw run folder instead of fastqs, whatever B-Fabric's
+        requestBclFile and demultiplexingrequired say. A raw order still cannot share a lane with
+        any other order on the run, selected or not, and on Element runs it must be the run's only order.""",
+            html.Br(),
+            html.Br(),
+            html.B("Override to demultiplex:"),
+            " of the orders selected to DMX, those to demultiplex, whatever B-Fabric says. An order can be in only one of the two lists; orders in neither keep their B-Fabric setting.",
             html.Br(),
             html.Br(),
             html.B("Run after:"),

@@ -105,7 +105,8 @@ token, so no password or `~/.bfabricpy.yml` is involved:
 All domain-specific Dash/HTML components:
 - `lane_card()` renders one sequencing lane as a design-system panel
 - `default_sidebar` holds the DMX options: order dropdown, switches (Wizard, Skip flags),
-  Illumina- and Element-specific flag inputs, Run after dropdown and submit button
+  Illumina- and Element-specific flag inputs, the Override to raw (BCL)
+  and Override to demultiplex dropdowns, Run after dropdown and submit button
 - `registration_sidebar` is the order dropdown and submit button of the Registration sub-tab
 - `registration_status_table()` is the per-order status table on the Registration sub-tab
 - `queue_pane` and `queue_view()` make up the Queue sub-tab; `queue_action_modal` confirms
@@ -122,6 +123,14 @@ longer pulls it in.
   no shell quoting: `draugr_queue` quotes the whole remote command once for the ssh hop.
   It passes no `--logger-rep`, so the instrument servers must run draugr 3.0.1 or later,
   which logs to the production log folder by default.
+  The two override dropdowns become `--raw-orders` / `--demux-orders`,
+  which need draugr 3.1.1 or later. They override B-Fabric's `requestBclFile` and
+  `demultiplexingrequired` for the orders they name. They offer only the orders selected for
+  DMX: the app always passes `--reprocess-orders`, which leaves an override of any other
+  order without effect. Like draugr, the app refuses an order in both: each dropdown leaves
+  out what the other holds (left out, not disabled, because the dropdown's Select All also
+  picks disabled options). `build_draugr_args()` raises `ValueError` on an overlap or on an
+  override of an unselected order.
 - `generate_registration_command()` checks where the run's dataset file lives on `fgcz-h-082`, then builds two SSH commands: one to `grep` the selected orders into a registration bash script and one to execute that script
 
 ### `utils/draugr_queue.py`
