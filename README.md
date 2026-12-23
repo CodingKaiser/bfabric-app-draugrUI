@@ -131,7 +131,7 @@ longer pulls it in.
   out what the other holds (left out, not disabled, because the dropdown's Select All also
   picks disabled options). `build_draugr_args()` raises `ValueError` on an overlap or on an
   override of an unselected order.
-- `generate_registration_command()` checks where the run's dataset file lives on `fgcz-h-082`, then builds two SSH commands: one to `grep` the selected orders into a registration bash script and one to execute that script
+- `generate_registration_command()` checks where the run's dataset file lives on `fgcz-h-082`, then builds two SSH commands: one to `grep` the selected orders into a registration bash script (keeping the errors draugr discards) and one to execute that script
 
 ### `utils/draugr_queue.py`
 Every draugr run goes through a task spooler (`tsp`) queue with one slot on the instrument
@@ -189,10 +189,16 @@ disabled while a submission is in flight.
 ### `utils/registration_status.py`
 Each order's status: *Not demultiplexed* (no block in `<RUN>_sushification.sh`), *Ready*,
 *Submitted* (submitted from the app within the last hour and not yet registered; submitting again
-would register a duplicate), *Registered* (a dataset for the order and run exists in B-Fabric), or
+would register a duplicate), *Failed* (the last submission was refused or failed; the reason is shown),
+*Registered* (a dataset for the order and run exists in B-Fabric), or
 *Demultiplexing* (a draugr job for it, or a full run, is queued or running). BF registration is checked in
 B-Fabric, not by where the script sits, because the script moves itself to `processed/` even
 after a failed block.
+
+BF registration fails if a file is missing from gStore, or if B-Fabric already has a workunit with
+the dataset's name, as for a redelivery. *Allow duplicate name* registers it anyway. The reason
+comes from the `BFABRIC_REGISTRATION_FAILED` line that `sushi_fabric` writes to the submission's log,
+`/srv/GT/analysis/datasets/draugrUI/<RUN>_<timestamp>.log`.
 
 ### `utils/run_data.py`
 Fetches run-specific data from B-Fabric that the framework's generic entity read does not expose. Traverses the B-Fabric hierarchy:

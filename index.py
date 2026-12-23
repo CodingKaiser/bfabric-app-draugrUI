@@ -409,6 +409,7 @@ def update_lane_display(run_data, selected_orders):
         Output("registration-status-display", "children"),
         Output("registration-dropdown", "options"),
         Output("registration-dropdown", "value"),
+        Output("allow-duplicate-name", "value"),
     ],
     [
         Input("run_data", "data"),
@@ -424,12 +425,13 @@ def update_registration_status(run_data, _version, active_tab, token_data):
     Statuses change as draugr runs finish, so they are re-read whenever the tab
     is opened. The outstanding (Ready) orders are only pre-selected on page load
     and after a submission, so opening the tab keeps the user's own selection.
+    Allow duplicate name is switched off at the same times.
     """
     if not run_data or not token_data:
-        return [], [], None
+        return [], [], None, False
     switched_tab = ctx.triggered_id == "work-tabs"
     if switched_tab and active_tab != "registration":
-        return no_update, no_update, no_update
+        return no_update, no_update, no_update, no_update
 
     orders = run_data.get("containers", [])
     try:
@@ -447,6 +449,7 @@ def update_registration_status(run_data, _version, active_tab, token_data):
             make_banner(f"Could not load the BF registration status: {e}", "error"),
             [{"label": o, "value": str(o)} for o in orders],
             no_update,
+            no_update if switched_tab else False,
         )
 
     names = _order_names(run_data)
@@ -465,6 +468,7 @@ def update_registration_status(run_data, _version, active_tab, token_data):
         ),
         options,
         no_update if switched_tab else ready,
+        no_update if switched_tab else False,
     )
 
 
@@ -569,6 +573,7 @@ def _banner(message, severity):
         State("token_data", "data"),
         State("run_data", "data"),
         State("registration-dropdown", "value"),
+        State("allow-duplicate-name", "value"),
         State("queue-version", "data"),
         State("registration-version", "data"),
     ],
@@ -599,6 +604,7 @@ def execute_draugr_command(
     token_data,
     run_data,
     registration_orders,
+    allow_duplicate_name,
     queue_version,
     registration_version,
 ):
@@ -745,8 +751,12 @@ def execute_draugr_command(
             )
 
         try:
+            submission = registration_status.submission_id(run_data["name"])
             draugr_command1, draugr_command2 = du.generate_registration_command(
-                order_list=registration_orders, run_name=run_data["name"]
+                order_list=registration_orders,
+                run_name=run_data["name"],
+                submission=submission,
+                allow_duplicate_name=allow_duplicate_name,
             )
         except (KeyError, OSError, ValueError):
             # No run name in run_data, a non-numeric order id, or the ssh existence check could not run.
@@ -802,7 +812,7 @@ def execute_draugr_command(
 
         try:
             registration_status.record_submission(
-                run_data["name"], registration_orders, submitter
+                submission, run_data["name"], registration_orders, submitter
             )
         except OSError as e:
             # The BF registration itself is underway, but these orders will not show as
@@ -822,8 +832,8 @@ def execute_draugr_command(
 
         return (
             _banner(
-                "BF registration has begun! Please close this window now, and see B-Fabric for "
-                "further status updates and logs.",
+                "BF registration has begun! Reopen the Registration tab in a few minutes to see "
+                "whether it succeeded.",
                 "info",
             ),
             no_update,

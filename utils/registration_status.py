@@ -9,6 +9,8 @@ An order moves through these states:
   Submitted          submitted from this app recently and still not registered.
                      Registration is asynchronous, and submitting again in the
                      meantime registers a duplicate dataset
+  Failed             the last submission from this app was refused or failed, as
+                     its log says, and no dataset was registered since
   Registered         B-Fabric holds a dataset for the order and the run. When
                      the script dates the order's delivery (draugr 3.1+), only
                      a dataset created since then counts: re-demultiplexing
@@ -39,12 +41,15 @@ SCRIPT_DIRS = [DATASETS_DIR, DATASETS_DIR / "ISeq", DATASETS_DIR / "processed"]
 SUBMITTED_WINDOW = timedelta(hours=1)
 # draugr's delivery timestamp, one per execution, in local time like B-Fabric's dataset dates.
 DELIVERY_FORMAT = "%Y-%m-%d--%H-%M-%S"
+# Where the logs of the app's BF registrations are, <submission>.log.
+LOG_DIR = DATASETS_DIR / "draugrUI"
 # Where the app notes its BF registration submissions, for the Submitted status.
 STATE_DIR = Path(os.environ.get("DRAUGRUI_STATE_DIR", "/srv/GT/analysis/draugrUI"))
 
 NOT_DEMUXED = "Not demultiplexed"
 READY = "Ready"
 SUBMITTED = "Submitted"
+FAILED = "Failed"
 REGISTERED = "Registered"
 DEMUXING = "Demultiplexing"
 
@@ -108,20 +113,22 @@ def matching_dataset(datasets, order_id, run_name, delivered_at=None):
     return max(matches, key=lambda d: d.get("created") or "", default=None)
 
 
-def record_submission(run_name, orders, submitter, state_dir=None):
+def submission_id(run_name):
+    """Name of a BF registration submitted now; its record, script and log are named after it."""
+    return f"{run_name}_{datetime.now():%Y%m%dT%H%M%S}"
+
+
+def record_submission(submission, run_name, orders, submitter, state_dir=None):
     """Note that orders were submitted for BF registration from the app, for the Submitted status."""
     folder = (state_dir or STATE_DIR) / "registered"
     folder.mkdir(parents=True, exist_ok=True)
-    now = datetime.now()
     record = {
         "run": run_name,
         "orders": [str(o) for o in orders],
         "submitter": submitter,
-        "submitted_at": now.isoformat(timespec="seconds"),
+        "submitted_at": datetime.now().isoformat(timespec="seconds"),
     }
-    (folder / f"{run_name}_{now:%Y%m%dT%H%M%S}.json").write_text(
-        json.dumps(record, indent=2)
-    )
+    (folder / f"{submission}.json").write_text(json.dumps(record, indent=2))
 
 
 def recent_submissions(run_name, now=None, state_dir=None):
@@ -144,8 +151,64 @@ def recent_submissions(run_name, now=None, state_dir=None):
     return submitted
 
 
+def failed_registrations(run_name, state_dir=None, log_dir=None):
+    """
+    Order id -> why its last submission from the app failed, and when.
+
+    sushi_fabric writes a BFABRIC_REGISTRATION_FAILED line with the dataset name
+    and the reason to the submission's log. A later submission of the order
+    clears its failure.
+    """
+    folder = (state_dir or STATE_DIR) / "registered"
+    failures = {}
+    for path in sorted(folder.glob(f"{run_name}_*.json")):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        # The glob also matches runs whose name merely starts with this one.
+        if record.get("run") != run_name:
+            continue
+        for order in record["orders"]:
+            failures.pop(order, None)
+        log = (log_dir or LOG_DIR) / f"{path.stem}.log"
+        try:
+            text = log.read_text(errors="replace")
+            failed_at = datetime.fromtimestamp(log.stat().st_mtime)
+        except OSError:  # still starting, or submitted before the logs had this name
+            continue
+        for order, reason in re.findall(
+            r"^BFABRIC_REGISTRATION_FAILED o(\d+)\S*: (.*)$", text, re.MULTILINE
+        ):
+            failures[order] = {
+                "reason": reason,
+                "failed_at": failed_at.isoformat(sep=" ", timespec="seconds"),
+            }
+    return failures
+
+
+def _outdated(failure, dataset, delivered_at):
+    """
+    Whether an order's failure no longer matters: it concerns an earlier delivery,
+    or this delivery is registered. Without delivered_at the dataset may be an
+    earlier delivery's, so it only counts if it was created after the failure.
+    """
+    if delivered_at:
+        return (
+            bool(dataset) or datetime.fromisoformat(failure["failed_at"]) < delivered_at
+        )
+    return bool(dataset) and (dataset.get("created") or "") > failure["failed_at"]
+
+
 def derive_statuses(
-    orders, run_name, demuxed, datasets_by_order, submissions, demuxing, delivered=None
+    orders,
+    run_name,
+    demuxed,
+    datasets_by_order,
+    submissions,
+    demuxing,
+    delivered=None,
+    failures=None,
 ):
     """
     One status row per order. Pure, so it can be tested without B-Fabric or files.
@@ -158,15 +221,22 @@ def derive_statuses(
         demuxing: order ids in a queued or running draugr job.
         delivered: order id -> when demultiplexing of its current delivery
             started, for orders the script dates (draugr 3.1+).
+        failures: failed_registrations() of the run.
     """
     delivered = delivered or {}
+    failures = failures or {}
     rows = []
     for order in (str(o) for o in orders):
         dataset = matching_dataset(
             datasets_by_order.get(order, []), order, run_name, delivered.get(order)
         )
+        failure = failures.get(order)
+        if failure and _outdated(failure, dataset, delivered.get(order)):
+            failure = None
         if order in demuxing:
             status = DEMUXING
+        elif failure:
+            status = FAILED
         elif dataset:
             status = REGISTERED
         elif order in submissions:
@@ -182,6 +252,7 @@ def derive_statuses(
                 "dataset_id": dataset.get("id") if dataset else None,
                 "dataset_name": dataset.get("name") if dataset else None,
                 "submitted_at": submissions.get(order),
+                "error": failure["reason"] if failure else None,
             }
         )
     return rows
@@ -236,4 +307,5 @@ def order_statuses(token_data, run_name, run_folder, orders, queue_state):
         recent_submissions(run_name),
         demuxing,
         delivery_times(script_text, run_name),
+        failed_registrations(run_name),
     )
