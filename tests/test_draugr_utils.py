@@ -1,5 +1,9 @@
+import subprocess
+from pathlib import Path
+
 import pytest
 
+from utils import draugr_utils
 from utils.draugr_utils import build_draugr_args
 
 
@@ -106,3 +110,31 @@ def test_an_order_cannot_be_both_raw_and_demultiplexed():
 def test_an_override_must_be_a_selected_order():
     with pytest.raises(ValueError, match="222"):
         build_draugr_args(order_list=[111], raw_orders=[222])
+
+
+@pytest.mark.parametrize("allow_duplicate_name", [False, True])
+def test_registration_script_keeps_errors(monkeypatch, tmp_path, allow_duplicate_name):
+    """Runs the generated command, with a local shell in place of ssh."""
+    monkeypatch.setattr(draugr_utils, "check_if_file_exists", lambda command: True)
+    generate, execute = draugr_utils.generate_registration_command(
+        [12399], "X570", "X570_20261020T100000", allow_duplicate_name
+    )
+    datasets = "/srv/GT/analysis/datasets"
+    assert f"{datasets}/draugrUI/X570_20261020T100000_orders.sh &> " in execute
+    assert f"&> {datasets}/draugrUI/X570_20261020T100000.log" in execute
+
+    fixture = Path(__file__).parent / "fixtures" / "X570_sushification.sh"
+    (tmp_path / "draugrUI").mkdir()
+    (tmp_path / fixture.name).write_text(fixture.read_text())
+    command = generate.replace("ssh trxcopy@fgcz-h-082", "bash -c").replace(
+        datasets, str(tmp_path)
+    )
+    subprocess.run(command, shell=True, check=True)
+    script = (tmp_path / "draugrUI" / "X570_20261020T100000_orders.sh").read_text()
+    register = script.splitlines()[0]
+    assert "/dev/null" not in script
+    assert "o12345" not in script
+    assert register.endswith(" | tr -d '\\n')")
+    assert ("--allow_duplicate_name --input_dataset_application 390" in register) == (
+        allow_duplicate_name
+    )

@@ -83,7 +83,9 @@ def test_recent_submissions_expire_and_ignore_other_runs(tmp_path):
 
 
 def test_record_then_read_submission(tmp_path):
-    ss.record_submission("X570", [12345], "falkonoe", state_dir=tmp_path)
+    ss.record_submission(
+        ss.submission_id("X570"), "X570", [12345], "falkonoe", state_dir=tmp_path
+    )
     assert set(ss.recent_submissions("X570", state_dir=tmp_path)) == {"12345"}
 
 
@@ -166,3 +168,77 @@ def test_the_newest_matching_dataset_is_linked():
     ]  # fmt: skip
     assert ss.matching_dataset(datasets, "12399", "X580")["id"] == 3
     assert ss.matching_dataset(datasets[::-1], "12399", "X580")["id"] == 3
+
+
+REASON = "ValueError: Workunit 'o1_NovaSeq_261016_X570' is already registered in B-Fabric: [77]"
+
+
+def _submit(tmp_path, submission, orders, log):
+    ss.record_submission(submission, "X570", orders, "falkonoe", state_dir=tmp_path)
+    (tmp_path / f"{submission}.log").write_text(log)
+
+
+def _failures(tmp_path):
+    return ss.failed_registrations("X570", state_dir=tmp_path, log_dir=tmp_path)
+
+
+def test_failures_are_read_from_the_log_until_the_next_submission(tmp_path):
+    line = f"BFABRIC_REGISTRATION_FAILED o1_NovaSeq_261016_X570: {REASON}"
+    _submit(tmp_path, "X570_20261020T100000", [1, 2], f"noise\n{line}\nmore noise\n")
+    assert {o: f["reason"] for o, f in _failures(tmp_path).items()} == {"1": REASON}
+    _submit(tmp_path, "X570_20261020T110000", [1], "registered\n")
+    assert _failures(tmp_path) == {}
+
+
+def test_failure_of_a_mixed_order_and_a_missing_log(tmp_path):
+    line = "BFABRIC_REGISTRATION_FAILED o1-10X_NovaSeq_261016_X570: x"
+    _submit(tmp_path, "X570_20261020T100000", [1], line)
+    ss.record_submission("X570_20261020T110000", "X570", [2], "f", state_dir=tmp_path)
+    assert set(_failures(tmp_path)) == {"1"}
+
+
+def test_failed_status_until_a_dataset_is_registered_after_it():
+    def status(created):
+        return ss.derive_statuses(
+            orders=[1],
+            run_name="X570",
+            demuxed={"1"},
+            datasets_by_order={
+                "1": [{"id": 7, "name": "o1_NovaSeq_261016_X570", "created": created}]
+            },
+            submissions={"1": "2026-10-20T10:00:00"},
+            demuxing=set(),
+            failures={"1": {"reason": REASON, "failed_at": "2026-10-20 10:01:00"}},
+        )[0]
+
+    failed = status("2026-10-16 09:00:00")
+    assert (failed["status"], failed["error"]) == (ss.FAILED, REASON)
+    registered = status("2026-10-20 12:00:00")
+    assert (registered["status"], registered["error"]) == (ss.REGISTERED, None)
+
+
+def test_failure_is_outdated_once_the_delivery_is_registered_or_replaced():
+    def status(failed_at, datasets):
+        return ss.derive_statuses(
+            orders=[1],
+            run_name="X570",
+            demuxed={"1"},
+            datasets_by_order={"1": datasets},
+            submissions={},
+            demuxing=set(),
+            delivered={"1": datetime(2026, 10, 20, 9, 0, 0)},
+            failures={"1": {"reason": REASON, "failed_at": failed_at}},
+        )[0]["status"]
+
+    dataset = {
+        "id": 7,
+        "name": "o1_NovaSeq_261016_X570",
+        "created": "2026-10-20 10:00:00",
+    }
+    old_dataset = dataset | {"created": "2026-10-16 10:00:00"}
+    # Submitted again by mistake: it is still registered
+    assert status("2026-10-20 11:00:00", [dataset]) == ss.REGISTERED
+    # A redelivery refused because of the earlier delivery's dataset
+    assert status("2026-10-20 11:00:00", [old_dataset]) == ss.FAILED
+    # Demultiplexed again since the failure
+    assert status("2026-10-19 11:00:00", []) == ss.READY

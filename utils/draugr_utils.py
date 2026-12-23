@@ -158,13 +158,19 @@ def registration_order_pattern(order_list):
     return f"o({'|'.join(orders)})_"
 
 
-def generate_registration_command(order_list, run_name):
+def generate_registration_command(
+    order_list, run_name, submission, allow_duplicate_name=False
+):
     """
     Generate the commands that register the orders' datasets in B-Fabric.
 
     Args:
         order_list (list): List of numeric order IDs to process.
         run_name (str): Run name.
+        submission (str): registration_status.submission_id(), which names the
+            generated script and its log.
+        allow_duplicate_name (bool): Register even if B-Fabric already has a
+            workunit with the dataset's name, as for a redelivery.
 
     Returns:
         tuple: (generate, execute) command strings for BF registration, or
@@ -193,13 +199,20 @@ def generate_registration_command(order_list, run_name):
         return False, False
 
     if in_orig:
-        generate_bash_script = f'''ssh {ssh_login} "grep -E '{order_pattern}' /srv/GT/analysis/datasets/{script_name} | uniq -u > /srv/GT/analysis/datasets/draugrUI/{run_name}_orders.sh"'''
+        script = f"{remote_path}/{script_name}"
     elif in_iseq:
-        generate_bash_script = f'''ssh {ssh_login} "grep -E '{order_pattern}' /srv/GT/analysis/datasets/ISeq/{script_name} | uniq -u > /srv/GT/analysis/datasets/draugrUI/{run_name}_orders.sh"'''
+        script = f"{remote_path}/ISeq/{script_name}"
     else:
-        generate_bash_script = f'''ssh {ssh_login} "grep -E '{order_pattern}' /srv/GT/analysis/datasets/processed/{script_name} | uniq -u > /srv/GT/analysis/datasets/draugrUI/{run_name}_orders.sh"'''
+        script = f"{remote_path}/processed/{script_name}"
 
-    execute_bash_script = f'''ssh {ssh_login} "nohup bash -lc 'cd /srv/sushi/production/master && bash /srv/GT/analysis/datasets/draugrUI/{run_name}_orders.sh &> /srv/GT/analysis/datasets/draugrUI/output.log &' &> output.log"'''
+    # draugr discards the errors of the dataset registration; keep them for the log.
+    edits = "s# 2> /dev/null##"
+    if allow_duplicate_name:
+        edits += "; s#--input_dataset_application #--allow_duplicate_name &#"
+    orders_script = f"{remote_path}/draugrUI/{submission}_orders.sh"
+    generate_bash_script = f'''ssh {ssh_login} "grep -E '{order_pattern}' {script} | uniq -u | sed '{edits}' > {orders_script}"'''
+
+    execute_bash_script = f'''ssh {ssh_login} "nohup bash -lc 'cd /srv/sushi/production/master && bash {orders_script} &> {remote_path}/draugrUI/{submission}.log &' &> output.log"'''
 
     # if in_orig:
     #     ssh_command = f'''ssh trxcopy@fgcz-h-031 "nohup bash -lc 'cd /srv/sushi/production/master && grep '{order_string}' /srv/GT/analysis/datasets/{run_name}* | uniq -u | bash -s &> /srv/GT/analysis/datasets/draugrUI/output.log &' &> output.log"'''

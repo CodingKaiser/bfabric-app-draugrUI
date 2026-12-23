@@ -212,6 +212,15 @@ registration_sidebar = [
     html.P("Select Orders to Register", id="registration-sidebar-text"),
     dcc.Dropdown([], id="registration-dropdown", multi=True),
     html.Br(),
+    _switch_row(
+        "Allow duplicate name", "tip-allow-duplicate-name", "allow-duplicate-name"
+    ),
+    dbc.Tooltip(
+        "Register even if B-Fabric already has a workunit with the same name, as for a redelivery. "
+        "The earlier workunit is kept.",
+        target="tip-allow-duplicate-name",
+    ),
+    html.Br(),
     html.Div(
         id="registration-btn-wrapper",
         children=dbc.Button("Submit", id="registration-button", className="bf-btn"),
@@ -472,15 +481,18 @@ _REGISTRATION_STATUS_PILL = {
     registration_status.REGISTERED: "pass",
     registration_status.READY: "info",
     registration_status.SUBMITTED: "warn",
+    registration_status.FAILED: "fail",
     registration_status.DEMUXING: "info",
     registration_status.NOT_DEMUXED: "none",
 }
 
 
 def registration_status_table(rows, order_names, dataset_url):
-    """One row per order: its status and, once registered, a link to the dataset."""
+    """One row per order: its status and a link to its dataset, or why registering it failed."""
 
     def dataset_cell(row):
+        if row["status"] == registration_status.FAILED:
+            return row["error"]
         if row["dataset_id"]:
             return html.A(
                 row["dataset_name"],
